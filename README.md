@@ -1,4 +1,4 @@
-# Jarvis Onshape MCP
+# Onshape MCP
 
 Claude Code plugin that lets Claude drive real Onshape CAD: sketches, extrudes,
 fillets, mates, parametric iteration via Variable Studios, custom FeatureScript
@@ -56,7 +56,7 @@ benchmark data behind that workflow.
 ## Install
 
 ```
-/plugin install github:ReshefElisha/jarvis-onshape-mcp
+/plugin install github:sdesmond/onshape-mcp
 ```
 
 Claude Code will prompt you for:
@@ -159,8 +159,8 @@ docs to read.
 ## Development
 
 ```
-git clone https://github.com/ReshefElisha/jarvis-onshape-mcp
-cd jarvis-onshape-mcp
+git clone https://github.com/sdesmond/onshape-mcp
+cd onshape-mcp
 uv sync
 export ONSHAPE_API_KEY=...
 export ONSHAPE_API_SECRET=...

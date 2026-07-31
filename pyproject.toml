@@ -1,14 +1,15 @@
 [project]
 name = "onshape-mcp"
 version = "1.2.0"
-description = "Jarvis Onshape MCP — Claude Code plugin for driving Onshape CAD. Truth-telling, vision-decomposition skill, parametric iteration, FeatureScript custom features."
+description = "Onshape MCP — Claude Code plugin for driving Onshape CAD. Truth-telling, vision-decomposition skill, parametric iteration, FeatureScript custom features."
 authors = [
-    {name = "Reshef Elisha"}
+    {name = "Reshef Elisha"},
+    {name = "Spencer Desmond"}
 ]
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
-keywords = ["jarvis", "onshape", "cad", "mcp", "claude", "featurescript", "parametric"]
+keywords = ["onshape", "cad", "mcp", "claude", "featurescript", "parametric"]
 dependencies = [
     "mcp>=0.1.0",
     "httpx>=0.27.0",
