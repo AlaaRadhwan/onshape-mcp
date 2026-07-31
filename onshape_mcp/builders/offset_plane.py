@@ -2,10 +2,20 @@
 
 Native `featureType="cPlane"` with `cplaneType=OFFSET` creates a datum
 plane offset by a signed distance from a reference plane or face. The
-reference is passed as a deterministic ID — either a standard datum
+reference is passed as a deterministic ID -- either a standard datum
 plane id (from `PartStudioManager.get_plane_id`) or a face id (from
-`list_entities`). Confirmed live against `cad.onshape.com` for both
-reference kinds (rel-1.213, 2026-04-17).
+`list_entities`).
+
+The live `cPlane` feature schema (verified 2026-07-31 by diffing a
+UI-created "Plane 1" feature via `get_features` against this builder's
+output) requires ALL nine parameters below to be present even when a
+given `cplaneType` mode doesn't use them -- omitting `angle`,
+`flipAlignment`, `flipNormal`, `width`, or `height` makes Onshape's
+feature-apply endpoint reject the whole payload with a 400
+(`BTWeirdStringValueException` on parameter deserialization), not just
+ignore the missing fields. `angle`/`width`/`height` are cosmetic/inert
+for OFFSET mode; they're set to Onshape's own UI defaults (0 deg,
+150 mm, 150 mm).
 """
 
 from typing import Any, Dict, Optional, Union
@@ -77,15 +87,6 @@ class OffsetPlaneBuilder:
                 "namespace": "",
                 "parameters": [
                     {
-                        "btType": "BTMParameterEnum-145",
-                        "namespace": "",
-                        "enumName": "CPlaneType",
-                        "value": "OFFSET",
-                        "parameterId": "cplaneType",
-                        "parameterName": "",
-                        "libraryRelationType": "NONE",
-                    },
-                    {
                         "btType": "BTMParameterQueryList-148",
                         "queries": [
                             {
@@ -95,7 +96,16 @@ class OffsetPlaneBuilder:
                         ],
                         "parameterId": "entities",
                         "parameterName": "",
-                        "libraryRelationType": "NONE",
+                        "libraryRelationType": "DEFAULT",
+                    },
+                    {
+                        "btType": "BTMParameterEnum-145",
+                        "namespace": "",
+                        "enumName": "CPlaneType",
+                        "value": "OFFSET",
+                        "parameterId": "cplaneType",
+                        "parameterName": "",
+                        "libraryRelationType": "DEFAULT",
                     },
                     {
                         "btType": "BTMParameterQuantity-147",
@@ -105,14 +115,58 @@ class OffsetPlaneBuilder:
                         "expression": offset_expression,
                         "parameterId": "offset",
                         "parameterName": "",
-                        "libraryRelationType": "NONE",
+                        "libraryRelationType": "DEFAULT",
+                    },
+                    {
+                        "btType": "BTMParameterQuantity-147",
+                        "isInteger": False,
+                        "value": 0.0,
+                        "units": "",
+                        "expression": "0 deg",
+                        "parameterId": "angle",
+                        "parameterName": "",
+                        "libraryRelationType": "DEFAULT",
                     },
                     {
                         "btType": "BTMParameterBoolean-144",
                         "value": self.flip,
                         "parameterId": "oppositeDirection",
                         "parameterName": "",
-                        "libraryRelationType": "NONE",
+                        "libraryRelationType": "DEFAULT",
+                    },
+                    {
+                        "btType": "BTMParameterBoolean-144",
+                        "value": False,
+                        "parameterId": "flipAlignment",
+                        "parameterName": "",
+                        "libraryRelationType": "DEFAULT",
+                    },
+                    {
+                        "btType": "BTMParameterBoolean-144",
+                        "value": False,
+                        "parameterId": "flipNormal",
+                        "parameterName": "",
+                        "libraryRelationType": "DEFAULT",
+                    },
+                    {
+                        "btType": "BTMParameterQuantity-147",
+                        "isInteger": False,
+                        "value": 0.0,
+                        "units": "",
+                        "expression": "150 mm",
+                        "parameterId": "width",
+                        "parameterName": "",
+                        "libraryRelationType": "DEFAULT",
+                    },
+                    {
+                        "btType": "BTMParameterQuantity-147",
+                        "isInteger": False,
+                        "value": 0.0,
+                        "units": "",
+                        "expression": "150 mm",
+                        "parameterId": "height",
+                        "parameterName": "",
+                        "libraryRelationType": "DEFAULT",
                     },
                 ],
             },

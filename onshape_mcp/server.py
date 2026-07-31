@@ -2599,6 +2599,12 @@ def _exception_json(
     msg = str(error)
     if status_code is not None:
         msg = f"HTTP {status_code}: {msg}"
+    if isinstance(error, httpx.HTTPStatusError) and error.response is not None:
+        try:
+            body = error.response.json()
+        except Exception:
+            body = error.response.text
+        msg = f"{msg} | response body: {json.dumps(body)[:1500] if not isinstance(body, str) else body[:1500]}"
     payload: dict[str, Any] = {
         "ok": False,
         "status": "EXCEPTION",
