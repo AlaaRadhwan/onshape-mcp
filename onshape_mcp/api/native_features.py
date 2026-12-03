@@ -263,6 +263,10 @@ async def apply_native_feature(
     if hit:
         raise PolicyError(f"write refused: feature mentions protected element {hit}")
 
+    if not feature_id:
+        # Refuse what is wrong on its face before spending any request.
+        validate_feature(feature, None)
+
     before = await get_features(client, d, w, e)
     original = None
     if feature_id:

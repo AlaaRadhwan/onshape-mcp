@@ -210,6 +210,16 @@ class TestApply:
             await nf.apply_native_feature(studio, D, W, REF_E, extrude())
         assert not studio.wrote
 
+    async def test_prohibited_create_sends_nothing(self):
+        class Silent(FakeStudio):
+            async def get(self, path, params=None):
+                raise AssertionError("no request expected")
+
+        with pytest.raises(nf.ValidationError):
+            await nf.apply_native_feature(
+                Silent(), D, W, OK_E, {**extrude(), "featureType": "importDerived"}
+            )
+
     async def test_requires_policy(self):
         studio = FakeStudio()
         studio.policy = None
