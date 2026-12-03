@@ -154,6 +154,12 @@ def _classify_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
             direction = [d[0] / length, d[1] / length, d[2] / length]
             dir_label = _nearest_axis_label(direction)
 
+    # Start-to-end distance is the length only for straight edges. Curved edges
+    # get their true length from FeatureScript (see list_entities).
+    chord: Optional[float] = None
+    if ctype != "LINE" and start is not None and end is not None:
+        chord, length = length, None
+
     desc_parts: List[str] = [ctype.lower() if ctype else "edge"]
     if dir_label:
         desc_parts.append(f"along {dir_label}")
@@ -173,6 +179,7 @@ def _classify_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
         "end": end,
         "midpoint": mid,
         "length": length,
+        "chord": chord,
         "direction": direction,
         "direction_axis": dir_label,
         "radius": radius,
@@ -353,6 +360,31 @@ def _parse_fs_frame_map(
     return out
 
 
+_EDGE_LENGTHS_FS = """
+function(context is Context, queries) {
+    var s = "";
+    for (var e in evaluateQuery(context, qOwnedByBody(qAllNonMeshSolidBodies(), EntityType.EDGE))) {
+        s = s ~ transientQueriesToStrings(e) ~ ":" ~ toString(evLength(context, {"entities": e}) / meter) ~ ";";
+    }
+    return s;
+}
+""".strip()
+
+
+def _parse_edge_lengths(fs_response: Dict[str, Any]) -> Dict[str, float]:
+    """edge id -> true length in metres, from the "id:length;" string result."""
+    value = (fs_response.get("result") or {}).get("value")
+    out: Dict[str, float] = {}
+    if isinstance(value, str):
+        for item in value.split(";"):
+            edge_id, _, number = item.partition(":")
+            try:
+                out[edge_id] = float(number)
+            except ValueError:
+                continue
+    return out
+
+
 class EntityManager:
     """Enumerate faces, edges, vertices, bodies with deterministic IDs.
 
@@ -386,6 +418,19 @@ class EntityManager:
             resp = await self.client.post(path, data={"script": _FACE_FRAMES_FS})
             return _parse_fs_frame_map(resp)
         except Exception:  # noqa: BLE001
+            return {}
+
+    async def _fetch_edge_lengths(
+        self, document_id: str, workspace_id: str, element_id: str
+    ) -> Dict[str, float]:
+        path = (
+            f"/api/v8/partstudios/d/{document_id}/w/{workspace_id}/e/{element_id}/featurescript"
+        )
+        try:
+            return _parse_edge_lengths(
+                await self.client.post(path, data={"script": _EDGE_LENGTHS_FS})
+            )
+        except Exception:  # noqa: BLE001 - curved lengths then stay unknown, never wrong
             return {}
 
     async def list_entities(
@@ -470,6 +515,16 @@ class EntityManager:
             else {}
         )
 
+        curved = any(
+            ((e.get("curve") or {}).get("type") or "").upper() != "LINE"
+            for b in bodies_raw for e in (b.get("edges") or [])
+        )
+        edge_lengths = (
+            await self._fetch_edge_lengths(document_id, workspace_id, element_id)
+            if "edges" in wanted and curved
+            else {}
+        )
+
         original_counts: Dict[str, Dict[str, int]] = {}
         filtered_counts: Dict[str, Dict[str, int]] = {}
 
@@ -510,6 +565,11 @@ class EntityManager:
                 ]
             if "edges" in wanted:
                 classified_edges = [_classify_edge(e) for e in (body.get("edges") or [])]
+                for edge in classified_edges:
+                    true_length = edge_lengths.get(edge["id"])
+                    if edge["length"] is None and true_length is not None:
+                        edge["length"] = true_length
+                        edge["description"] += f" / length {true_length*1000:.2f} mm"
                 entry["edges"] = [
                     e for e in classified_edges
                     if _edge_passes_filters(

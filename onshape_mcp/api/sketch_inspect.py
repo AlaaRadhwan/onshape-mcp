@@ -146,7 +146,7 @@ def _summarize_entity(entity: Dict[str, Any]) -> Dict[str, Any]:
                 f"r={_mm(r)} mm  sweep={math.degrees(sweep):.1f} deg"
                 + ("  construction" if is_construction else "")
             )
-    elif btt == "BTMSketchPoint-279":
+    elif btt in ("BTMSketchPoint-158", "BTMSketchPoint-279"):
         out.update({
             "kind": "point",
             "point_mm": (

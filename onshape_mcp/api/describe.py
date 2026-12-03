@@ -195,7 +195,7 @@ def _physical_summary_text(
         mp_bodies = mass.get("bodies") or {}
         try:
             total_vol_mm3 = sum(
-                (bd.get("volume") or [0, 0, 0])[1] * 1e9
+                (bd.get("volume") or [0, 0, 0])[0] * 1e9
                 for bd in mp_bodies.values()
             )
         except Exception:
@@ -287,7 +287,7 @@ def _mass_props_text(mp: Dict[str, Any]) -> str:
     for bid, bdata in bodies.items():
         vol = bdata.get("volume") or [0, 0, 0]
         com = bdata.get("centroid") or [0, 0, 0, 0, 0, 0]  # pairs of [min,max] per axis
-        vol_mm3 = vol[1] * 1e9 if len(vol) >= 2 else 0
+        vol_mm3 = vol[0] * 1e9 if vol else 0
         com_text = ""
         if isinstance(com, list) and len(com) >= 3:
             # Onshape returns [x_min, x_max, y_min, y_max, z_min, z_max] sometimes,

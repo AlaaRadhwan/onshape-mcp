@@ -19,6 +19,8 @@ _package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(_package_dir, ".env"))
 
 from .api.client import OnshapeClient, OnshapeCredentials
+from .api import native_features as _native
+from .api.external_refs import resolve_external_refs
 from .api.partstudio import PartStudioManager
 from .api.variables import VariableManager
 from .api.documents import DocumentManager
@@ -1113,6 +1115,73 @@ async def list_tools() -> list[Tool]:
             },
         ),
         Tool(
+            name="apply_native_feature",
+            description=(
+                "Create or update ONE native Onshape Part Studio feature from its feature "
+                "definition JSON (BTMFeature-134 or BTMSketch-151). Guarded: requires a write "
+                "policy; only allow-listed native feature types (see error text); custom, "
+                "imported or derived content is refused; parameter ids and enum values are "
+                "checked against Onshape's featurespecs. The whole studio is re-checked and a "
+                "failed or damaging change is rolled back. Use get_feature_specs and "
+                "get_features to learn the JSON shape. Not a general REST tool."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string"},
+                    "workspaceId": {"type": "string"},
+                    "elementId": {"type": "string", "description": "Writable Part Studio element ID"},
+                    "feature": {"type": "object", "description": "Native feature definition"},
+                    "featureId": {"type": "string", "description": "Give to update that feature"},
+                    "dryRun": {"type": "boolean", "default": False},
+                    "keepOnFailure": {"type": "boolean", "default": False,
+                                      "description": "Leave a failed feature in place for diagnosis"},
+                },
+                "required": ["documentId", "workspaceId", "elementId", "feature"],
+            },
+        ),
+        Tool(
+            name="get_feature_specs",
+            description="Parameter ids, types and enum options Onshape publishes for one native feature type.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string"},
+                    "workspaceId": {"type": "string"},
+                    "elementId": {"type": "string"},
+                    "featureType": {"type": "string"},
+                },
+                "required": ["documentId", "workspaceId", "elementId", "featureType"],
+            },
+        ),
+        Tool(
+            name="verify_part_studio",
+            description="Regeneration check of every feature, plus solid count, bounding box (mm) and volume.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string"},
+                    "workspaceId": {"type": "string"},
+                    "elementId": {"type": "string"},
+                },
+                "required": ["documentId", "workspaceId", "elementId"],
+            },
+        ),
+        Tool(
+            name="get_sketch_status",
+            description="Under / well / over defined status of sketches, when Onshape's sketches endpoint returns it.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string"},
+                    "workspaceId": {"type": "string"},
+                    "elementId": {"type": "string"},
+                    "sketchFeatureId": {"type": "string"},
+                },
+                "required": ["documentId", "workspaceId", "elementId"],
+            },
+        ),
+        Tool(
             name="create_sketch",
             description=(
                 "Create ONE sketch feature atomically. Two surfaces in one tool:\n\n"
@@ -1163,14 +1232,11 @@ async def list_tools() -> list[Tool]:
                 "LENGTH → DISTANCE(direction=MINIMUM) (for line-length or "
                 "slot end-to-end dimensions).\n"
                 "POINT_ON is NOT a separate type — use COINCIDENT with a point sub-ref.\n\n"
-                "### Pinning to the sketch origin\n"
-                "There is no magic `origin` keyword. To anchor geometry to "
-                "the sketch plane origin (prevents drift on parametric "
-                "resize), add a point entity at [0,0] and COINCIDENT to it:\n"
-                "  entities: [{id:'origin', type:'point', at:[0,0]}, ...]\n"
-                "  constraints: [{type:'COINCIDENT', entities:['hub.center', 'origin']}, ...]\n"
-                "This gives you a sketch-local anchor the solver treats as "
-                "fixed.\n\n"
+                "### Anchoring to the Origin, planes and model geometry\n"
+                "A sketch point at [0,0] is NOT fixed. Use external references in "
+                "constraints: `ext:origin`, `ext:plane:Top|Front|Right`, or "
+                "`ext:<deterministicId>`; e.g. {type:'COINCIDENT', "
+                "entities:['hub.center','ext:origin']}.\n\n"
                 "Bare numbers are mm; pass strings like \"10 mm\" / \"0.5 in\" "
                 "for explicit units."
             ),
@@ -2163,7 +2229,7 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Mass properties (volume, mass, center of mass, principal inertia, bbox) "
                 "for every body in a Part Studio, or a specific part if partId is given. "
-                "Values come as [min, mean, max] uncertainty triples. Mass is zero unless "
+                "Values come as [value, min, max] uncertainty triples. Mass is zero unless "
                 "a material is assigned; volume and centroid are always meaningful."
             ),
             inputSchema={
@@ -2577,6 +2643,13 @@ async def _resolve_sketch_plane_id(
         plane_name,
     )
     return plane_id, plane_enum, warnings
+
+
+_GUARDED_HINTS = [
+    "Refused definitions and failed reads change nothing. If a write was already "
+    "sent, run verify_part_studio before retrying.",
+    "HTTP 429 means rate limited: wait, do not retry in a loop.",
+]
 
 
 def _exception_json(
@@ -3217,16 +3290,51 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
             logger.exception("Unexpected error in delete_feature_by_name")
             return [TextContent(type="text", text=_exception_json(e, tool_name=name))]
 
+    elif name in ("apply_native_feature", "get_feature_specs", "verify_part_studio", "get_sketch_status"):
+        try:
+            ids = (arguments["documentId"], arguments["workspaceId"], arguments["elementId"])
+            if name == "apply_native_feature":
+                payload = await _native.apply_native_feature(
+                    client, *ids, arguments["feature"],
+                    feature_id=arguments.get("featureId"),
+                    dry_run=bool(arguments.get("dryRun")),
+                    keep_on_failure=bool(arguments.get("keepOnFailure")),
+                )
+            elif name == "verify_part_studio":
+                payload = await _native.verify_part_studio(client, *ids)
+            elif name == "get_sketch_status":
+                payload = await _native.get_sketch_status(client, *ids, arguments.get("sketchFeatureId"))
+            else:
+                specs = _native.index_specs(await _native.get_feature_specs(client, *ids))
+                spec = specs.get(arguments["featureType"])
+                payload = {
+                    "featureType": arguments["featureType"],
+                    "allowed": arguments["featureType"] in _native.ALLOWED_FEATURE_TYPES,
+                    "parameters": None if spec is None else {
+                        pid: {k: v for k, v in p.items() if k in ("btType", "options", "parameterName", "enumName", "defaultValue")}
+                        for pid, p in spec.items()
+                    },
+                }
+            return [TextContent(type="text", text=json.dumps(payload, separators=(",", ":"), default=str))]
+        except httpx.HTTPStatusError as e:
+            return [TextContent(type="text", text=_exception_json(
+                e, tool_name=name, status_code=e.response.status_code, hints=_GUARDED_HINTS))]
+        except Exception as e:
+            logger.error(f"{name} failed: {type(e).__name__}")
+            return [TextContent(type="text", text=_exception_json(e, tool_name=name, hints=_GUARDED_HINTS))]
+
     elif name == "update_feature":
         try:
-            result = await update_feature_params_and_check(
-                client,
-                arguments["documentId"],
-                arguments["workspaceId"],
-                arguments["elementId"],
-                arguments["featureId"],
-                arguments["updates"],
+            ids = (arguments["documentId"], arguments["workspaceId"], arguments["elementId"])
+            result, verification = await _native.verified_edit(
+                client, *ids, arguments["featureId"],
+                lambda: update_feature_params_and_check(
+                    client, *ids, arguments["featureId"], arguments["updates"]
+                ),
             )
+            if verification is not None and not verification["ok"]:
+                return [TextContent(type="text", text=json.dumps(
+                    {"ok": False, "tool": name, "verification": verification}, default=str))]
             return [TextContent(type="text", text=_feature_apply_json(result, tool_name=name))]
         except httpx.HTTPStatusError as e:
             return [TextContent(type="text", text=_exception_json(e, tool_name=name, status_code=e.response.status_code))]
@@ -4117,7 +4225,11 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
                     )
 
             # Top-level constraints array — constraint-first surface.
-            for i, cspec in enumerate(arguments.get("constraints") or []):
+            specs_list = await resolve_external_refs(
+                client, arguments["documentId"], arguments["workspaceId"],
+                arguments["elementId"], arguments.get("constraints") or [],
+            )
+            for i, cspec in enumerate(specs_list):
                 if not isinstance(cspec, dict):
                     raise ValueError(
                         f"constraints[{i}] must be an object, got {type(cspec).__name__}"
@@ -4141,15 +4253,17 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
     elif name == "edit_sketch":
         try:
             from onshape_mcp.api.sketch_edit import edit_sketch as _edit_sketch
-            result = await _edit_sketch(
-                client,
-                arguments["documentId"],
-                arguments["workspaceId"],
-                arguments["elementId"],
-                arguments["sketchFeatureId"],
-                add_entities=arguments.get("addEntities") or [],
-                add_constraints=arguments.get("addConstraints") or [],
-                remove_ids=arguments.get("removeIds") or [],
+            ids = (arguments["documentId"], arguments["workspaceId"], arguments["elementId"])
+            added = await resolve_external_refs(client, *ids, arguments.get("addConstraints") or [])
+            result, verification = await _native.verified_edit(
+                client, *ids, arguments["sketchFeatureId"],
+                lambda: _edit_sketch(
+                    client, *ids, arguments["sketchFeatureId"],
+                    add_entities=arguments.get("addEntities") or [],
+                    add_constraints=added,
+                    remove_ids=arguments.get("removeIds") or [],
+                ),
+                removed_ids=arguments.get("removeIds") or [],
             )
             apply = result.apply
             payload = {
@@ -4173,6 +4287,9 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageConten
             # (SKETCH_DIMENSION_MISSING_PARAMETER etc.) still fires on
             # this path.
             payload["hints"] = _hints_for_result(apply)
+            if verification is not None:
+                payload["verification"] = verification
+                payload["ok"] = payload["ok"] and verification["ok"]
             return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
         except httpx.HTTPStatusError as e:
             return [TextContent(type="text", text=_exception_json(e, tool_name=name, status_code=e.response.status_code))]

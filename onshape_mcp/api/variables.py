@@ -146,7 +146,10 @@ class VariableManager:
             return entry
 
         incoming = [_to_entry(v) for v in variables]
-        by_name: Dict[str, Dict[str, Any]] = {e["name"]: e for e in incoming}
+        incoming_by_name: Dict[str, Dict[str, Any]] = {e["name"]: e for e in incoming}
+        # A Variable Studio evaluates top to bottom: existing rows keep their
+        # place (updated in place) and new names are appended at the end.
+        by_name: Dict[str, Dict[str, Any]] = {}
 
         if not replace_all:
             # Fetch current VS contents and seed with anything we aren't
@@ -159,14 +162,17 @@ class VariableManager:
                         continue
                     for row in wrapper.get("variables") or []:
                         row_name = row.get("name")
-                        if not row_name or row_name in by_name:
+                        if not row_name:
                             continue
-                        by_name[row_name] = _to_entry(row)
+                        by_name[row_name] = incoming_by_name.get(row_name) or _to_entry(row)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "set_variables: could not fetch existing VS contents; "
                     "proceeding with caller's list only (legacy replace)"
                 )
+
+        for name, entry in incoming_by_name.items():
+            by_name.setdefault(name, entry)
 
         body = list(by_name.values())
         return await self.client.post(path, data=body)

@@ -51,12 +51,32 @@ _CONSTRAINT_DEFAULTS = {
 }
 
 
+EXTERNAL_PREFIX = "ext:"
+
+
 def _ref_param(parameter_id: str, entity_ref: str) -> Dict[str, Any]:
     """Build a local-entity reference parameter (BTMParameterString-149).
 
     `entity_ref` is either a bare entity id ("KTaZYOC2ES0V") or an id
     with a sub-point suffix ("KTaZYOC2ES0V.center", "utTOQfstgXyH.start").
+
+    A ref of the form "ext:<deterministicId>" points outside the sketch (the
+    Origin, a plane, model geometry) and becomes externalFirst/externalSecond
+    holding a query list, the shape Onshape's own UI saves.
     """
+    if entity_ref.startswith(EXTERNAL_PREFIX):
+        deterministic_id = entity_ref[len(EXTERNAL_PREFIX):]
+        if not deterministic_id.isalnum():
+            raise ValueError(
+                f"unresolved external reference {entity_ref!r}; expected ext:<deterministicId>"
+            )
+        return {
+            "btType": "BTMParameterQueryList-148",
+            "queries": [
+                {"btType": "BTMIndividualQuery-138", "deterministicIds": [deterministic_id]}
+            ],
+            "parameterId": parameter_id.replace("local", "external"),
+        }
     return {
         "btType": "BTMParameterString-149",
         "value": entity_ref,
@@ -406,6 +426,8 @@ def validate_entity_refs(
     """
     missing = []
     for ref in refs:
+        if ref.startswith(EXTERNAL_PREFIX):
+            continue  # outside the sketch; Onshape validates it when solving
         base = ref.split(".", 1)[0]
         if base not in known_entity_ids:
             missing.append(ref)

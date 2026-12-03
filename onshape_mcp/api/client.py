@@ -6,6 +6,8 @@ from typing import Any, Dict, Optional
 from pydantic import BaseModel
 from loguru import logger
 
+from .guard import WritePolicy
+
 
 class OnshapeCredentials(BaseModel):
     """Onshape API credentials."""
@@ -13,6 +15,13 @@ class OnshapeCredentials(BaseModel):
     access_key: str
     secret_key: str
     base_url: str = "https://cad.onshape.com"
+
+
+def _retry_hint(response: Any) -> str:
+    if response.status_code != 429:
+        return ""
+    wait = response.headers.get("Retry-After", "unknown")
+    return f" | rate limited, Retry-After={wait}; do not retry in a loop"
 
 
 class OnshapeClient:
@@ -33,6 +42,10 @@ class OnshapeClient:
         self.base_url = credentials.base_url
         self._client: Optional[httpx.AsyncClient] = None
         self._own_client = False
+        # None unless ONSHAPE_MCP_POLICY is set; see api/guard.py.
+        self.policy = WritePolicy.from_environment()
+        # Onshape allocations are finite; counted so callers can budget.
+        self.request_count = 0
 
     async def __aenter__(self):
         """Async context manager entry."""
@@ -112,7 +125,14 @@ class OnshapeClient:
 
         self._ensure_client()
         logger.debug(f"GET {url} with params: {self._sanitize_for_logging(params)}")
+        self.request_count += 1
         response = await self._client.get(url, params=params, headers=headers)
+        if response.status_code == 429:
+            raise httpx.HTTPStatusError(
+                f"HTTP 429 from GET {path}{_retry_hint(response)}",
+                request=response.request,
+                response=response,
+            )
         response.raise_for_status()
         result = response.json()
         logger.debug(f"GET {url} response: {self._sanitize_for_logging(result, max_length=500)}")
@@ -168,6 +188,8 @@ class OnshapeClient:
         Returns:
             JSON response data
         """
+        if self.policy is not None:
+            self.policy.check_request("POST", path, data, params)
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": self._get_auth_header(),
@@ -178,6 +200,7 @@ class OnshapeClient:
         self._ensure_client()
         logger.debug(f"POST {url} with params: {self._sanitize_for_logging(params)}")
         logger.debug(f"POST {url} data: {self._sanitize_for_logging(data, max_length=1000)}")
+        self.request_count += 1
         response = await self._client.post(url, json=data, params=params, headers=headers)
 
         # Log error details if request failed
@@ -192,11 +215,21 @@ class OnshapeClient:
                     f"POST {url} failed with status {response.status_code}: {response.text[:500]}"
                 )
 
+        if response.status_code >= 400:
+            # raise_for_status() alone reports only the status line.
+            raise httpx.HTTPStatusError(
+                f"HTTP {response.status_code} from POST {path}: {str(response.text)[:800]}"
+                f"{_retry_hint(response)}",
+                request=response.request,
+                response=response,
+            )
         response.raise_for_status()
         if not response.content:
             logger.debug(f"POST {url} returned empty body (status {response.status_code})")
             return {}
         result = response.json()
+        if self.policy is not None:
+            self.policy.record_created(path, result)
         logger.debug(f"POST {url} response: {self._sanitize_for_logging(result, max_length=500)}")
         return result
 
@@ -210,6 +243,8 @@ class OnshapeClient:
         Returns:
             JSON response data
         """
+        if self.policy is not None:
+            self.policy.check_request("DELETE", path, None, params)
         url = f"{self.base_url}{path}"
         headers = {
             "Authorization": self._get_auth_header(),
@@ -217,6 +252,7 @@ class OnshapeClient:
         }
 
         self._ensure_client()
+        self.request_count += 1
         response = await self._client.delete(url, params=params, headers=headers)
         response.raise_for_status()
         if not response.content:

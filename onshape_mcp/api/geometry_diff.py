@@ -72,6 +72,9 @@ def _edge_map(bodies: List[Dict[str, Any]]) -> Dict[Any, Dict[str, Any]]:
 
 
 def _edge_length_m(edge: Dict[str, Any]) -> Optional[float]:
+    curve_type = ((edge.get("curve") or {}).get("type") or "LINE").upper()
+    if curve_type != "LINE":
+        return None  # end points only give the chord
     geom = edge.get("geometry") or {}
     start = _vec(geom.get("startPoint"))
     end = _vec(geom.get("endPoint"))
